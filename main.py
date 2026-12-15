@@ -84,6 +84,90 @@ def mis_size(adj, verts):
     return best
 
 
+def max_clique_size(cadj, k):
+    # Tomita MCQ with greedy coloring bound; cadj = neighbour bitmasks
+    # over vertices 0..k-1 (no self loops). Returns max clique size.
+    order = sorted(range(k), key=lambda v: -cadj[v].bit_count())
+    cand = (1 << k) - 1
+    best = 0
+    for v in order:
+        if (cand >> v) & 1:
+            best += 1
+            cand &= cadj[v]
+
+    def expand(cand, depth):
+        nonlocal best
+        verts = []
+        colors = []
+        p = cand
+        color = 0
+        while p:
+            color += 1
+            avail = p
+            while avail:
+                lsb = avail & -avail
+                v = lsb.bit_length() - 1
+                verts.append(v)
+                colors.append(color)
+                p ^= lsb
+                avail &= ~lsb
+                avail &= ~cadj[v]
+        for i in range(len(verts) - 1, -1, -1):
+            if depth + colors[i] <= best:
+                return
+            v = verts[i]
+            new = cand & cadj[v]
+            if new:
+                expand(new, depth + 1)
+            elif depth + 1 > best:
+                best = depth + 1
+            cand &= ~(1 << v)
+
+    expand((1 << k) - 1, 0)
+    return best
+
+
+# Tuned on G40 p=0.5/0.6/0.7 batches: 0.45 captures the dense win
+# (complement max-clique) with no measurable cost on sparse batches.
+DENSE_THRESHOLD = 0.45
+
+
+def comp_cover(adj, comp):
+    # Minimum vertex cover of one connected component (bitmask comp).
+    k = comp.bit_count()
+    if k <= 2:
+        return k - 1
+    edges2 = 0
+    m = comp
+    while m:
+        lsb = m & -m
+        v = lsb.bit_length() - 1
+        edges2 += (adj[v] & comp).bit_count()
+        m ^= lsb
+    if edges2 > DENSE_THRESHOLD * k * (k - 1):
+        # dense: cover = k - alpha, alpha = max clique of complement
+        verts = []
+        m = comp
+        while m:
+            lsb = m & -m
+            verts.append(lsb.bit_length() - 1)
+            m ^= lsb
+        pos = {v: i for i, v in enumerate(verts)}
+        full = (1 << k) - 1
+        cadj = [0] * k
+        for i, v in enumerate(verts):
+            nb = adj[v] & comp
+            cmask = 0
+            mm = comp & ~nb & ~(1 << v)
+            while mm:
+                lsb = mm & -mm
+                cmask |= 1 << pos[lsb.bit_length() - 1]
+                mm ^= lsb
+            cadj[i] = cmask & full
+        return k - max_clique_size(cadj, k)
+    return k - mis_size(adj, comp)
+
+
 def solve_graph(n, adj):
     # split into connected components over vertices with edges
     seen = 0
@@ -105,7 +189,7 @@ def solve_graph(n, adj):
                 seen |= lsb
                 stack.append(u)
                 nb ^= lsb
-        total_cover += comp.bit_count() - mis_size(adj, comp)
+        total_cover += comp_cover(adj, comp)
     return total_cover
 
 
